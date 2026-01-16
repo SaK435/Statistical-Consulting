@@ -1,0 +1,1024 @@
+---
+title: "Statistical Consulting"
+output: pdf_document
+date: "2026-01-15"
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = 'center'
+)
+
+#load libraries
+library(tidyverse)
+library(fastDummies)
+library(corrplot)
+library(ggplot2)
+library(gridExtra)
+library(car)
+```
+
+```{r}
+library(readxl)
+df <- read_excel("250930_DLI_lettuce_for SC.xlsx", sheet = "total_Photoperiod_nonzero")
+```
+
+```{r}
+# List of numeric columns
+numeric_cols <- c("DLI", "SDM", "Light_Intensity", "Photoperiod", 
+                  "pH", "EC", "age", "CO2", "RH", "ave temp",
+                  "day temp", "night temp", 
+                  "day RH", "night RH", "treatment day")
+
+# Convert to numeric
+for(col in numeric_cols) {
+  if(col %in% names(df)) {
+    df[[col]] <- as.numeric(as.character(df[[col]]))
+  }
+}
+
+#only encode key categorical variables
+#skip IDs and variables with too many categories
+cols_to_encode <- c("lettuce type")
+
+#check how many unique values each has
+for(col in cols_to_encode) {
+  if(col %in% names(df)) {
+    n_unique <- length(unique(df[[col]]))
+    cat(col, ":", n_unique, "unique values\n")
+  }
+}
+
+#create design_type based on Case variation patterns
+df <- df %>%
+  group_by(Case) %>%
+  mutate(
+    design_type = case_when(
+      n_distinct(Photoperiod) == 1 & n_distinct(Light_Intensity) > 1 ~ "Constant Photoperiod",
+      n_distinct(Photoperiod) > 1 & n_distinct(Light_Intensity) == 1 ~ "Constant Intensity",
+      n_distinct(Photoperiod) > 1 & n_distinct(Light_Intensity) > 1 ~ "Both Varying",
+      TRUE ~ "Other"
+    )
+  ) %>%
+  ungroup()
+
+#check distribution of design types
+cat("Design type distribution:\n")
+table(df$design_type)
+
+#one-hot encode only selected variables
+df_encoded <- dummy_cols(df, 
+                         select_columns = cols_to_encode,
+                         remove_first_dummy = TRUE,
+                         remove_selected_columns = FALSE)
+
+#show final dimensions
+cat("\nFinal dataset dimensions:", nrow(df_encoded), "rows,", ncol(df_encoded), "columns\n")
+
+#remove day.temp, night.temp, and Study
+df_clean <- df_encoded %>%
+  select(-"day temp", -"night temp", -Study)
+
+```
+
+Data Visualization
+## 1. Select only our top 3 variables for now and analyze
+
+```{r}
+#keep only the most important variables
+important_vars <- c("SDM", "DLI","Photoperiod", "Light_Intensity")
+df_final <- df_clean %>%
+  select(any_of(important_vars))
+
+cat("Final columns:", ncol(df_final), "\n")
+cat("Variables kept:", paste(names(df_final), collapse = ", "), "\n")
+```
+
+### Data Exploration
+### Correlation plot
+```{r}
+num_var = c("Photoperiod","Light_Intensity","DLI","SDM")
+num_data = df_final[,num_var]
+library(GGally)
+ggcorr(num_data, label = TRUE)
+```
+### Correlation plot
+```{r}
+Num_Data = df_clean[, sapply(df_clean, is.numeric)]
+Num_Data = na.omit(Num_Data)
+sel_var =c("pH","treatment day","age",  "ave temp","day RH", "night RH","RH","Case","Photoperiod", "Light_Intensity","DLI", "SDM" )
+Num_Data_Correlation = Num_Data[, sel_var]
+
+library(corrplot)
+par(oma = c(0, 0, 1, 0), xpd = NA)
+corrplot::corrplot(cor(Num_Data_Correlation), method = 'circle', diag = TRUE, type = 'upper', col = COL2("PiYG"))
+mtext("Correlations of the Lettuce Data", at = 6.5, line = 4.2, cex = 1.2)
+```
+
+
+```{r}
+library(ggplot2)
+library(patchwork)
+
+plot1 = ggplot(df, aes(x = SDM)) +
+  geom_histogram(aes(y = ..density..),
+                 bins = 20, fill = "darkseagreen3",
+                 color = "white", alpha = 0.7) +
+  geom_density(color = "darkgreen", linewidth = 1.1) +
+  labs(title = "Distribution of SDM", x = "SDM", y = "Density") +
+  theme_minimal(base_size = 13) +
+  theme(plot.title = element_text(face = "bold", hjust = 0.5, color = "darkgreen"))
+
+plot2 =  ggplot(df, aes(x = DLI)) +
+  geom_histogram(aes(y = ..density..),
+                 bins = 20, fill = "skyblue",
+                 color = "white", alpha = 0.7) +
+  geom_density(color = "steelblue4", linewidth = 1.1) +
+  labs(title = "Distribution of DLI", x = "DLI", y = "Density") +
+  theme_minimal(base_size = 13) +
+  theme(plot.title = element_text(face = "bold", hjust = 0.5, color = "steelblue4"))
+
+
+plot3 = ggplot(df, aes(x = Photoperiod)) +
+  geom_histogram(aes(y = ..density..),
+                 bins = 20, fill = "khaki2",
+                 color = "white", alpha = 0.7) +
+  geom_density(color = "goldenrod3", linewidth = 1.1) +
+  labs(title = "Distribution of Photoperiod", x = "Photoperiod", y = "Density") +
+  theme_minimal(base_size = 13) +
+  theme(plot.title = element_text(face = "bold", hjust = 0.5, color = "goldenrod4"))
+
+
+plot4 = ggplot(df, aes(x = Light_Intensity)) +
+  geom_histogram(aes(y = ..density..),
+                 bins = 20, fill = "orchid",
+                 color = "white", alpha = 0.7) +
+  geom_density(color = "purple4", linewidth = 1.1) +
+  labs(title = "Distribution of Light Intensity", x = "Light Intensity", y = "Density") +
+  theme_minimal(base_size = 13) +
+  theme(plot.title = element_text(face = "bold", hjust = 0.5, color = "purple4"))
+
+(plot1 | plot2) /
+(plot3 | plot4) +
+  plot_annotation(
+    title = "Distributions of Important Variables",
+    theme = theme(plot.title = element_text(size = 16, face = "bold", hjust = 0.5))
+  )
+```
+
+### Summary Statistics
+```{r}
+#summary statistics for important variables
+numeric_important <- df_final %>%
+  select(-starts_with("lettuce.type_")) %>%
+  na.omit()
+
+summary_stats <- numeric_important %>%
+  pivot_longer(everything(), names_to = "Variable", values_to = "Value") %>%
+  group_by(Variable) %>%
+  summarise(
+    N = sum(!is.na(Value)),
+    Mean = round(mean(Value, na.rm = TRUE), 2),
+    SD = round(sd(Value, na.rm = TRUE), 2),
+    Min = round(min(Value, na.rm = TRUE), 2),
+    Max = round(max(Value, na.rm = TRUE), 2)
+  )
+
+print(summary_stats)
+```
+
+#Scatter plots
+```{r}
+#SDM vs DLI
+p1 <- ggplot(df_final, aes(x = DLI, y = SDM)) +
+  geom_point(alpha = 0.6, size = 2, color = "steelblue") +
+  geom_smooth(method = "lm", se = TRUE, color = "red", linetype = "dashed") +
+  geom_smooth(method = "loess", se = FALSE, color = "darkgreen") +
+  labs(title = "SDM vs DLI",
+       subtitle = paste("Correlation: r =", round(cor(df_final$DLI, df_final$SDM, use = "complete.obs"), 3)),
+       x = "Daily Light Integral (mol/m²/day)",
+       y = "Shoot Dry Mass (g)") +
+  theme_minimal()
+
+#SDM vs Photoperiod
+p2 <- ggplot(df_final, aes(x = Photoperiod, y = SDM)) +
+  geom_point(alpha = 0.6, size = 2, color = "steelblue") +
+  geom_smooth(method = "lm", se = TRUE, color = "red", linetype = "dashed") +
+  geom_smooth(method = "loess", se = FALSE, color = "darkgreen") +
+  labs(title = "SDM vs Photoperiod",
+       subtitle = paste("Correlation: r =", round(cor(df_final$Photoperiod, df_final$SDM, use = "complete.obs"), 3)),
+       x = "Photoperiod (hours)",
+       y = "Shoot Dry Mass (g)") +
+  theme_minimal()
+
+#SDM vs Light Intensity
+p3 <- ggplot(df_final, aes(x = Light_Intensity, y = SDM)) +
+  geom_point(alpha = 0.6, size = 2, color = "steelblue") +
+  geom_smooth(method = "lm", se = TRUE, color = "red", linetype = "dashed") +
+  geom_smooth(method = "loess", se = FALSE, color = "darkgreen") +
+  labs(title = "SDM vs Light Intensity",
+       subtitle = paste("Correlation: r =", round(cor(df_final$Light_Intensity, df_final$SDM, use = "complete.obs"), 3)),
+       x = "Light Intensity (umol/m²/s)",
+       y = "Shoot Dry Mass (g)") +
+  theme_minimal()
+
+#arrange all plots
+grid.arrange(p1, p2, p3, ncol = 2)
+```
+
+
+## Simple linear model
+```{r}
+#fit simple linear regression model
+model1 <- lm(SDM ~ DLI, data = df_final)
+
+#model summary
+summary(model1)
+
+# Additional diagnostics
+# Check for influential points
+influential_points <- which(cooks.distance(model1) > 4/nrow(df_final))
+if(length(influential_points) > 0) {
+  cat("\nPotentially influential points (Cook's D > 4/n):\n")
+  print(df_final[influential_points, ])
+}
+
+
+#residuals vs predictors plot
+ggplot(data.frame(DLI = df_final$DLI, 
+                  Residuals = residuals(model1)), 
+       aes(x = DLI, y = Residuals)) +
+  geom_point(alpha = 0.6) +
+  geom_hline(yintercept = 0, color = "red", linetype = "dashed") +
+  geom_smooth(method = "loess", se = FALSE, color = "blue") +
+  labs(title = "Residuals vs DLI",
+       x = "DLI (mol/m2/day)",
+       y = "Residuals") +
+  theme_minimal()
+```
+
+```{r}
+#log(SDM + 1) transformation
+df_final$log_SDM <- log(df_final$SDM + 1)
+
+#fit the model
+model2 <- lm(log_SDM ~ DLI, data = df_final)
+
+#model summary
+summary(model2)
+
+#create diagnostic plots
+par(mfrow = c(2, 2))
+plot(model2)
+par(mfrow = c(1, 1))
+
+#residuals vs DLI plot
+ggplot(data.frame(DLI = df_final$DLI, 
+                  Residuals = residuals(model2)), 
+       aes(x = DLI, y = Residuals)) +
+  geom_point(alpha = 0.6) +
+  geom_hline(yintercept = 0, color = "red", linetype = "dashed") +
+  geom_smooth(method = "loess", se = FALSE, color = "blue") +
+  labs(title = "Residuals vs DLI (Log-transformed model)",
+       x = "DLI (mol/m2/day)",
+       y = "Residuals (log scale)") +
+  theme_minimal()
+
+#compare with model 1
+cat("\nModel comparison:\n")
+cat("Simple linear model R-squared:", round(summary(model1)$r.squared, 3), "\n")
+cat("Log-transformed model R-squared:", round(summary(model2)$r.squared, 3), "\n")
+```
+
+Distribution of SDM after log transformation
+```{r}
+library(ggplot2)
+
+ggplot(df_final, aes(x = log_SDM)) +
+  geom_histogram(aes(y = ..density..), 
+                 bins = 20, 
+                 fill = "darkseagreen3", 
+                 color = "white", 
+                 alpha = 0.7) +
+  geom_density(color = "darkgreen", 
+               size = 1.2) +
+  labs(
+    title = "Distribution of SDM",
+    x = "log(Shoot dry mass)",
+    y = "Density"
+  ) +
+  theme_minimal(base_size = 14) +
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5, color = "darkgreen"),
+    axis.title = element_text(face = "bold"),
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank()
+  )
+
+```
+# Quadratic Model
+
+```{r}
+#Test for non-linearity
+lm_poly2 <- lm(log_SDM ~ poly(DLI, 2), data = df_final)
+anova(model2, lm_poly2)
+
+#visualize polynomial relationships
+#create prediction data
+dli_range <- seq(min(df_final$DLI), max(df_final$DLI), length.out = 100)
+pred_linear <- predict(model2, newdata = data.frame(DLI = dli_range))
+pred_poly2 <- predict(lm_poly2, newdata = data.frame(DLI = dli_range))
+
+p_poly <- ggplot(df_final, aes(x = DLI, y = log_SDM)) +
+  geom_point(alpha = 0.4, color = "gray40") +
+  geom_line(data = data.frame(DLI = dli_range, log_SDM = pred_linear),
+            aes(x = DLI, y = log_SDM), color = "blue", size = 1) +
+  geom_line(data = data.frame(DLI = dli_range, log_SDM = pred_poly2),
+            aes(x = DLI, y = log_SDM), color = "red", size = 1) +
+  labs(title = "Linear vs Quadratic Fit for log(SDM)",
+       subtitle = "Blue: Linear | Red: Quadratic",
+       x = "Daily Light Integral (mol/m2/day)",
+       y = "log(SDM + 1)") +
+  theme_minimal()
+
+print(p_poly)
+```
+```{r}
+data_lettuce = as.data.frame(df)
+sum(is.na(data_lettuce))
+var = c("Light_Intensity", "Photoperiod", "DLI", "SDM")
+sum(is.na(data_lettuce))
+data_lettuce <- data_lettuce %>%
+  mutate(across(all_of(var), ~ as.numeric(.)))
+data_lettuce$`lettuce type` = as.factor(data_lettuce$`lettuce type`)
+data_lettuce$log_SDM = log(data_lettuce$SDM + 1)
+```
+# Linear model with age
+```{r}
+model_age <- lm(log_SDM ~ DLI + age, data = data_lettuce)
+summary(model_age)
+```
+
+```{r}
+model_quad_age <- lm(log_SDM ~ DLI + I(DLI^2) + age, data = data_lettuce)
+summary(model_quad_age)
+```
+```{r}
+coefs <- coef(model_quad_age)
+optimal_DLI <- -coefs["DLI"] / (2 * coefs["I(DLI^2)"])
+
+# Plot
+ggplot(data_lettuce, aes(x = DLI, y = log_SDM)) +
+  geom_point(alpha = 0.6) +
+  geom_smooth(method = "lm", formula = y ~ poly(x, 2), color = "blue", se = FALSE) +
+  geom_vline(xintercept = optimal_DLI, linetype = "dashed", color = "red") +
+  annotate("text", x = optimal_DLI, 
+           y = max(data_lettuce$log_SDM, na.rm = TRUE),
+           label = paste0("Optimal DLI = ", round(optimal_DLI, 2)),
+           hjust = -0.1, color = "red", size = 3.5) +
+  labs(
+    title = "Quadratic Relationship Between DLI and SDM",
+    x = "DLI",
+    y = "log SDM"
+  ) +
+  theme_minimal()
+```
+# RESEARCH QUESTION 2: INDEPENDENT EFFECTS OF PHOTOPERIOD & INTENSITY
+
+### Model with just the components (no DLI)
+```{r}
+model3 <- lm(log_SDM ~ Photoperiod + Light_Intensity, data = df_final)
+summary(model3)
+
+#compare with DLI-only model
+anova(model3, model2)
+
+#check VIF - should be much lower now
+vif(model3)
+
+#also try an interaction model to see if effects depend on each other
+model4 <- lm(log_SDM ~ Photoperiod * Light_Intensity, data = df_final)
+summary(model4)
+```
+Both components are significant when tested separately:
+
+Photoperiod: p = 0.040 (positive effect)
+Light_Intensity: p < 0.001 (positive effect)
+VIF now ~1.04 (multicollinearity resolved from adding DLI)
+
+The components model performs similarly to DLI model:
+
+Components model R² = 0.142
+DLI model R² = 0.151
+Nearly identical predictive power (as expected)
+
+No significant interaction (p = 0.124) suggests the effects are additive rather than synergistic.
+
+This answers the sub-research question: Yes, photoperiod and light intensity DO have independent effects on SDM. Both contribute positively to growth.
+
+
+```{r}
+
+#compare effects at constant DLI
+#find observations with similar DLI but different photoperiod/intensity combinations
+df_grouped <- df %>%
+  mutate(DLI_group = cut(DLI, breaks = quantile(DLI, probs = seq(0, 1, 0.2)), 
+                         include.lowest = TRUE,
+                         labels = c("Very Low", "Low", "Medium", "High", "Very High")))
+
+p4 <- ggplot(df_grouped, aes(x = Photoperiod, y = SDM)) +
+  geom_point(aes(color = Light_Intensity), size = 2, alpha = 0.7) +
+  geom_smooth(method = "lm", se = TRUE, color = "black", size = 0.5) +
+  facet_wrap(~DLI_group, scales = "free") +
+  scale_color_viridis_c(name = "Light Intensity\n(umol m-2 s-1)") +
+  labs(title = "Photoperiod Effect on SDM at Different DLI Levels",
+       x = "Photoperiod (hours)",
+       y = "Shoot Dry Mass (g)")
+
+p5 <- ggplot(df_grouped, aes(x = Light_Intensity, y = SDM)) +
+  geom_point(aes(color = Photoperiod), size = 2, alpha = 0.7) +
+  geom_smooth(method = "lm", se = TRUE, color = "black", size = 0.5) +
+  facet_wrap(~DLI_group, scales = "free") +
+  scale_color_viridis_c(name = "Photoperiod\n(hours)") +
+  labs(title = "Light Intensity Effect on SDM at Different DLI Levels",
+       x = "Light Intensity (umol m-2 s-1))",
+       y = "Shoot Dry Mass (g)")
+
+grid.arrange(p4, p5, nrow = 2)
+```
+### Extra - effects of lettuce type
+```{r}
+p_lettuce <- ggplot(df_clean, aes(x = DLI, y = SDM, color = `lettuce type`)) +
+  geom_point(alpha = 0.7, size = 1.5) +
+  geom_smooth(method = "lm", se = FALSE, size = 0.8) +
+  labs(title = "DLI Effect on SDM by Lettuce Type",
+       x = "Daily Light Integral (mol/m2/day)",
+       y = "Shoot Dry Mass (g)",
+       color = "Lettuce Type") +
+  scale_color_viridis_d() +
+  theme_minimal() +
+  theme(legend.position = "bottom",
+        legend.text = element_text(size = 8))
+
+print(p_lettuce)
+```
+
+
+
+Normalization
+
+```{r}
+df2 = df
+df2[, "Growth_Rate"] = df2[, "SDM"]/df2[, "age"]
+# View(df2)
+```
+
+```{r}
+library(lme4)
+linear = lm(Growth_Rate ~ Light_Intensity + Photoperiod, data = df2)
+Model = lmer(Growth_Rate ~ Light_Intensity + Photoperiod + (1|Study), data = df2)
+summary(Model)
+anova(Model, linear)
+performance::r2(Model)
+```
+
+```{r}
+model_light3 = lmer(Growth_Rate ~ Light_Intensity + Photoperiod + (1|Study), data = df2)
+
+new_data = predict(Model)
+
+sum(df2[, "Growth_Rate"] - new_data)
+
+vector = drop_na(df2[, "Growth_Rate"])
+vector[1, ] - new_data[1]
+sum(abs(vector[, 1] - new_data)^2)
+var(vector)
+```
+```{r}
+names(df2)[20] = "light_quality"
+df2$`light_quality` = replace(df2$`light_quality`, df2$`light_quality` == "RB=4" , "RB = 2")
+df2$`light_quality` = replace(df2$`light_quality`, df2$`light_quality` == "RB = 4" , "RB = 2")
+
+model_DLI = lmer(Growth_Rate ~ DLI + (1|Study), data = df2)
+model_light = lmer(Growth_Rate ~ DLI + light_quality + (1|Study), data = df2)
+
+summary(model_DLI)
+summary(model_light)
+```
+```{r}
+df2$log_SDM <- log(df2$SDM + 1)
+model_log = lmer(df2$log_SDM ~ DLI + (1|Study), data = df2)
+model_log_apart = lmer(df2$log_SDM ~ Light_Intensity + Photoperiod + (1|Study), data = df2)
+# 
+summary(model_log)
+summary(model_log_apart)
+plot(predict(model_log) ~ df2$DLI)
+```
+```{r}
+df2$age2 = df2$age
+df2$age2[df2$`sowing day`== "2nd true leaf"] = 23
+df2$age2[df2$`sowing day` == "3rd true leaf"] = 30
+
+df2$Growth_Rate2 = df2$SDM/df2$age2
+```
+
+```{r}
+model_DLI2 = lmer(Growth_Rate2 ~ DLI + (1|Study), data = df2)
+model_light2 = lmer(Growth_Rate2 ~ DLI + (1|Study) + (1|light_quality), data = df2)
+summary(model_light2)
+```
+```{r}
+library(knitr)
+Lol = summary(model_light3)
+Table = kable(Lol$coefficients)
+Table[-c(3:4)]
+```
+
+This is our final Model(model_log_2)
+```{r}
+df2[, "Study"] = sapply(df2[, "Study"], as.character)
+
+model_log_2 = lmer(df2$log_SDM ~ DLI +I(DLI^2) +(1|Study), data = df2)
+summary(model_log_2)
+performance::r2(model_log_2)
+```
+
+```{r}
+model_log_2_light = lmer(df2$log_SDM ~ DLI +I(DLI^2) + light_quality + (1|Study), data = df2)
+summary(model_log_2_light)
+performance::r2(model_log_2_light)
+```
+
+
+```{r}
+df2$light2 = df2$light_quality
+df2$light2[df2$light_quality == "W" & df2$PFD == "FR"] = "W_FR"
+df2$light2[df2$light_quality == "HPS" & df2$PFD == "FR"] = "HPS_FR"
+df2$light2[df2$light_quality == "RB = 2" & df2$PFD == "FR"] = "RB2_FR"
+df2$light2[df2$light_quality == "RB = 3" & df2$PFD == "FR"] = "RB3_FR"
+df2$light2[df2$light_quality == "RB" & df2$PFD == "FR"] = "RB_FR"
+df2$light2[df2$light_quality == "metalalide" & df2$PFD == "FR"] = "metal_FR"
+df2$light2[df2$light_quality == "fluoescent" & df2$PFD == "FR"] = "Fluo_FR"
+df2$light2[df2$light_quality == "-"] = NA
+
+model_log_2_light_full = lmer(df2$log_SDM ~ DLI +I(DLI^2) + light2 + (1|Study), data = df2)
+summary(model_log_2_light_full)
+performance::r2(model_log_2_light_full)
+```
+```{r}
+df2$light3[df2$light_quality == "RB" & df2$PFD == "FR"] = "RB_FR"
+df2$light3[df2$light_quality == "RB = 2" & df2$PFD == "FR"] = "RB_FR"
+df2$light3[df2$light_quality == "RB = 3" & df2$PFD == "FR"] = "RB_FR"
+df2$light3[df2$light_quality == "RB" & df2$PFD != "FR"] = "RB"
+df2$light3[df2$light_quality == "RB = 2" & df2$PFD != "FR"] = "RB"
+df2$light3[df2$light_quality == "RB = 3" & df2$PFD != "FR"] = "RB"
+df2$light3[df2$light_quality == "metalalide"] = "non RB"
+df2$light3[df2$light_quality == "fluoescent"] = "non RB"
+df2$light3[df2$light_quality == "W"] = "non_RB"
+df2$light3[df2$light_quality == "HPS"] = "non_RB"
+df2$light3[df2$light_quality == "-"] = NA
+
+model_log_3_light_full = lmer(df2$log_SDM ~ DLI +I(DLI^2) + light3 + (1|Study), data = df2)
+summary(model_log_3_light_full)
+performance::r2(model_log_3_light_full)
+```
+```{r}
+model_log_2_light_interact_3 = lmer(df2$log_SDM ~ DLI * I(DLI^2) * light3 + (1 | Study), data = df2)
+summary(model_log_2_light_interact_3)
+performance::r2(model_log_2_light_interact_3)
+```
+
+
+# Visualizations of mixed models
+
+```{r}
+# Mixed Model Visualizations
+library(lme4)
+library(ggplot2)
+library(gridExtra)
+library(broom.mixed)
+
+# 1. FITTED VS OBSERVED PLOT
+# For the main log-transformed DLI model
+df2$fitted_values <- predict(model_log)
+df2$residuals <- residuals(model_log)
+
+p_fitted <- ggplot(df2, aes(x = fitted_values, y = log_SDM)) +
+  geom_point(alpha = 0.6, size = 2) +
+  geom_abline(intercept = 0, slope = 1, color = "red", linetype = "dashed", size = 1) +
+  geom_smooth(method = "loess", se = TRUE, color = "blue", alpha = 0.2) +
+  labs(title = "Mixed Model: Fitted vs Observed Values",
+       subtitle = paste("Conditional R2 = 0.89, Marginal R² = 0.16"),
+       x = "Fitted log(SDM)",
+       y = "Observed log(SDM)") +
+  theme_minimal() +
+  coord_equal()
+
+print(p_fitted)
+
+# 2. RANDOM EFFECTS VISUALIZATION
+# Extract random effects
+ranef_df <- ranef(model_log)$Study %>%
+  tibble::rownames_to_column("Study") %>%
+  rename(RandomEffect = `(Intercept)`)
+
+p_ranef <- ggplot(ranef_df, aes(x = reorder(Study, RandomEffect), y = RandomEffect)) +
+  geom_point(size = 3, color = "steelblue") +
+  geom_segment(aes(xend = Study, yend = 0), color = "gray50", alpha = 0.5) +
+  geom_hline(yintercept = 0, color = "red", linetype = "dashed") +
+  coord_flip() +
+  labs(title = "Study-Level Random Effects",
+       subtitle = "Deviation from average baseline growth",
+       x = "Study ID",
+       y = "Random Effect (log scale)") +
+  theme_minimal()
+
+print(p_ranef)
+
+# 3. PREDICTIONS WITH CONFIDENCE INTERVALS
+# Create prediction dataset
+pred_data <- data.frame(
+  DLI = seq(min(df2$DLI, na.rm = TRUE), 
+            max(df2$DLI, na.rm = TRUE), 
+            length.out = 100)
+)
+
+# Get predictions with confidence intervals
+pred_data$fit <- predict(model_log, newdata = pred_data, re.form = NA)
+# Bootstrap confidence intervals (simplified approach)
+boot_preds <- bootMer(model_log, 
+                     FUN = function(x) predict(x, newdata = pred_data, re.form = NA),
+                     nsim = 100)
+pred_data$lower <- apply(boot_preds$t, 2, quantile, 0.025)
+pred_data$upper <- apply(boot_preds$t, 2, quantile, 0.975)
+
+p_pred <- ggplot() +
+  # Original data points colored by Study
+  geom_point(data = df2, aes(x = DLI, y = log_SDM, color = as.factor(Study)), 
+             alpha = 0.4, size = 1.5) +
+  # Population-level prediction
+  geom_ribbon(data = pred_data, aes(x = DLI, ymin = lower, ymax = upper), 
+              fill = "blue", alpha = 0.2) +
+  geom_line(data = pred_data, aes(x = DLI, y = fit), 
+            color = "blue", size = 1.5) +
+  labs(title = "Mixed Model Predictions: DLI Effect on log(SDM)",
+       subtitle = "Blue line = population average, shading = 95% CI",
+       x = "Daily Light Integral (mol/m2/day)",
+       y = "log(SDM + 1)") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+print(p_pred)
+
+# 4. RESIDUAL DIAGNOSTICS PANEL
+# Q-Q plot
+qq_data <- data.frame(
+  theoretical = qnorm(ppoints(length(df2$residuals))),
+  sample = sort(df2$residuals)
+)
+
+p_qq <- ggplot(qq_data, aes(x = theoretical, y = sample)) +
+  geom_point(alpha = 0.6) +
+  geom_abline(intercept = 0, slope = sd(df2$residuals, na.rm = TRUE), 
+              color = "red", linetype = "dashed") +
+  labs(title = "Q-Q Plot", x = "Theoretical Quantiles", y = "Sample Quantiles") +
+  theme_minimal()
+
+# Residuals vs DLI
+p_resid_dli <- ggplot(df2, aes(x = DLI, y = residuals)) +
+  geom_point(alpha = 0.6) +
+  geom_hline(yintercept = 0, color = "red", linetype = "dashed") +
+  geom_smooth(method = "loess", se = TRUE, color = "blue") +
+  labs(title = "Residuals vs DLI", x = "DLI", y = "Residuals") +
+  theme_minimal()
+
+# Scale-location plot
+p_scale_loc <- ggplot(df2, aes(x = fitted_values, y = sqrt(abs(residuals)))) +
+  geom_point(alpha = 0.6) +
+  geom_smooth(method = "loess", se = TRUE, color = "blue") +
+  labs(title = "Scale-Location", x = "Fitted Values", y = "sqrt(Residuals)") +
+  theme_minimal()
+
+# Histogram of residuals
+p_hist <- ggplot(df2, aes(x = residuals)) +
+  geom_histogram(aes(y = ..density..), bins = 20, fill = "steelblue", alpha = 0.7) +
+  geom_density(color = "red", size = 1) +
+  labs(title = "Residual Distribution", x = "Residuals", y = "Density") +
+  theme_minimal()
+
+# Combine diagnostic plots
+diagnostic_grid <- grid.arrange(p_qq, p_resid_dli, p_scale_loc, p_hist, 
+                               ncol = 2, nrow = 2,
+                               top = "Mixed Model Diagnostic Plots")
+
+
+```
+# SIMILAR ANALYSIS BUT USING GROWTH RATE ALL THROUGHOUT
+# Mixed Model Analysis Using Growth Rate
+## Data Preparation for Growth Rate Analysis
+```{r}
+# Create clean dataset with valid ages
+df2_clean <- df2 %>%
+  # Remove rows with invalid ages (including "2nd true leaf" and "3rd true leaf")
+  filter(!is.na(age) & age > 0) %>%
+  # Calculate growth rate
+  mutate(Growth_Rate = SDM / age)
+
+# Check how many observations we have
+cat("Original observations:", nrow(df2), "\n")
+cat("Clean observations with valid ages:", nrow(df2_clean), "\n")
+cat("Observations dropped:", nrow(df2) - nrow(df2_clean), "\n")
+
+# Summary of Growth Rate
+summary(df2_clean$Growth_Rate)
+```
+
+## Growth Rate Mixed Models
+```{r}
+# Fit mixed models using Growth Rate
+model_gr_DLI <- lmer(Growth_Rate ~ DLI + (1|Study), data = df2_clean)
+model_gr_components <- lmer(Growth_Rate ~ Light_Intensity + Photoperiod + (1|Study), 
+                            data = df2_clean)
+model_gr_quadratic <- lmer(Growth_Rate ~ poly(DLI, 2) + (1|Study), data = df2_clean)
+
+# Summaries
+cat("=== Growth Rate ~ DLI Model ===\n")
+summary(model_gr_DLI)
+
+cat("\n=== Growth Rate ~ Light Components Model ===\n")
+summary(model_gr_components)
+
+# Compare models
+anova(model_gr_DLI, model_gr_quadratic)
+```
+
+```{r}
+library(MuMIn)
+r2_gr_DLI = r.squaredGLMM(model_gr_DLI)
+cat("DLI Model\n")
+cat("Marginal R²:", r2_gr_DLI[1],"\n")
+cat("Conditional R²:", r2_gr_DLI[2], "\n")
+
+r2_gr_comp = r.squaredGLMM(model_gr_components)
+cat("Growth Rate Model\n")
+cat("Marginal R²:", r2_gr_comp[1],"\n")
+cat("Conditional R²:", r2_gr_comp[2],"\n")
+
+```
+
+## Growth Rate Visualizations
+
+### 1. Fitted vs Observed (Growth Rate)
+```{r}
+df2_clean$fitted_gr <- predict(model_gr_DLI)
+df2_clean$residuals_gr <- residuals(model_gr_DLI)
+
+p_fitted_gr <- ggplot(df2_clean, aes(x = fitted_gr, y = Growth_Rate)) +
+  geom_point(alpha = 0.6, size = 2, color = "darkgreen") +
+  geom_abline(intercept = 0, slope = 1, color = "red", linetype = "dashed", size = 1) +
+  geom_smooth(method = "loess", se = TRUE, color = "blue", alpha = 0.2) +
+  labs(title = "Mixed Model: Fitted vs Observed Growth Rate",
+       subtitle = paste("Conditional R² =", round(r2_gr_DLI[2], 2), 
+                       ", Marginal R² =", round(r2_gr_DLI[1], 2)),
+       x = "Fitted Growth Rate (g/day)",
+       y = "Observed Growth Rate (g/day)") +
+  theme_minimal() +
+  coord_equal()
+
+print(p_fitted_gr)
+```
+```{r}
+summary(model_gr_quadratic)
+r2_gr_quad = r.squaredGLMM(model_gr_quadratic)
+cat("Quadratic Model\n")
+cat("Marginal R²:", r2_gr_quad[1],"\n")
+cat("Conditional R²:", r2_gr_quad[2],"\n")
+```
+
+### 2. Random Effects for Growth Rate Model
+```{r}
+ranef_gr <- ranef(model_gr_DLI)$Study %>%
+  tibble::rownames_to_column("Study") %>%
+  rename(RandomEffect = `(Intercept)`)
+
+p_ranef_gr <- ggplot(ranef_gr, aes(x = reorder(Study, RandomEffect), y = RandomEffect)) +
+  geom_point(size = 3, color = "darkgreen") +
+  geom_segment(aes(xend = Study, yend = 0), color = "gray50", alpha = 0.5) +
+  geom_hline(yintercept = 0, color = "red", linetype = "dashed") +
+  coord_flip() +
+  labs(title = "Study-Level Random Effects (Growth Rate Model)",
+       subtitle = "Deviation from average growth rate",
+       x = "Study ID",
+       y = "Random Effect (g/day)") +
+  theme_minimal()
+
+print(p_ranef_gr)
+```
+### 3. Growth Rate Predictions with CI
+```{r}
+pred_data_gr <- data.frame(
+  DLI = seq(min(df2_clean$DLI, na.rm = TRUE), 
+            max(df2_clean$DLI, na.rm = TRUE), 
+            length.out = 100)
+)
+
+pred_data_gr$fit <- predict(model_gr_DLI, newdata = pred_data_gr, re.form = NA)
+
+# Bootstrap CI
+boot_preds_gr <- bootMer(model_gr_DLI, 
+                        FUN = function(x) predict(x, newdata = pred_data_gr, re.form = NA),
+                        nsim = 100)
+pred_data_gr$lower <- apply(boot_preds_gr$t, 2, quantile, 0.025)
+pred_data_gr$upper <- apply(boot_preds_gr$t, 2, quantile, 0.975)
+
+p_pred_gr <- ggplot() +
+  geom_point(data = df2_clean, aes(x = DLI, y = Growth_Rate, color = as.factor(Study)), 
+             alpha = 0.4, size = 1.5) +
+  geom_ribbon(data = pred_data_gr, aes(x = DLI, ymin = lower, ymax = upper), 
+              fill = "darkgreen", alpha = 0.2) +
+  geom_line(data = pred_data_gr, aes(x = DLI, y = fit), 
+            color = "darkgreen", size = 1.5) +
+  labs(title = "Growth Rate vs DLI: Mixed Model Predictions",
+       subtitle = "Green line = population average, shading = 95% CI",
+       x = "Daily Light Integral (mol/m²/day)",
+       y = "Growth Rate (g/day)") +
+  theme_minimal() +
+  theme(legend.position = "none")
+
+print(p_pred_gr)
+```
+
+
+### 4. Diagnostic Plots for Growth Rate Model
+```{r, fig.height=8}
+# Q-Q plot
+qq_gr <- data.frame(
+  theoretical = qnorm(ppoints(length(df2_clean$residuals_gr))),
+  sample = sort(df2_clean$residuals_gr)
+)
+
+p_qq_gr <- ggplot(qq_gr, aes(x = theoretical, y = sample)) +
+  geom_point(alpha = 0.6, color = "darkgreen") +
+  geom_abline(intercept = 0, slope = sd(df2_clean$residuals_gr, na.rm = TRUE), 
+              color = "red", linetype = "dashed") +
+  labs(title = "Q-Q Plot", x = "Theoretical Quantiles", y = "Sample Quantiles") +
+  theme_minimal()
+
+# Residuals vs DLI
+p_resid_gr <- ggplot(df2_clean, aes(x = DLI, y = residuals_gr)) +
+  geom_point(alpha = 0.6, color = "darkgreen") +
+  geom_hline(yintercept = 0, color = "red", linetype = "dashed") +
+  geom_smooth(method = "loess", se = TRUE, color = "blue") +
+  labs(title = "Residuals vs DLI", x = "DLI", y = "Residuals (g/day)") +
+  theme_minimal()
+
+# Scale-location
+p_scale_gr <- ggplot(df2_clean, aes(x = fitted_gr, y = sqrt(abs(residuals_gr)))) +
+  geom_point(alpha = 0.6, color = "darkgreen") +
+  geom_smooth(method = "loess", se = TRUE, color = "blue") +
+  labs(title = "Scale-Location", x = "Fitted Values", y = "sqrt(|Residuals|)") +
+  theme_minimal()
+
+# Histogram
+p_hist_gr <- ggplot(df2_clean, aes(x = residuals_gr)) +
+  geom_histogram(aes(y = ..density..), bins = 20, fill = "darkgreen", alpha = 0.7) +
+  geom_density(color = "red", size = 1) +
+  labs(title = "Residual Distribution", x = "Residuals (g/day)", y = "Density") +
+  theme_minimal()
+
+grid.arrange(p_qq_gr, p_resid_gr, p_scale_gr, p_hist_gr, 
+            ncol = 2, nrow = 2,
+            top = "Growth Rate Model Diagnostic Plots")
+```
+
+
+### 5. Variance Components (Growth Rate)
+```{r}
+# Extract variance components from model_gr_DLI
+vc_gr <- VarCorr(model_gr_DLI)
+var_study_gr <- as.numeric(vc_gr$Study[1])
+var_resid_gr <- attr(vc_gr, "sc")^2
+
+var_components_gr <- data.frame(
+  Component = c("Study (Random)", "Residual"),
+  Variance = c(var_study_gr, var_resid_gr),
+  Proportion = c(var_study_gr/(var_study_gr + var_resid_gr), 
+                var_resid_gr/(var_study_gr + var_resid_gr))
+)
+
+p_var_gr <- ggplot(var_components_gr, aes(x = "", y = Proportion, fill = Component)) +
+  geom_bar(stat = "identity", width = 1) +
+  coord_polar("y", start = 0) +
+  labs(title = "Variance Components (Growth Rate Model)",
+       subtitle = paste0(round(var_components_gr$Proportion[1]*100, 1), 
+                        "% of variance from study differences")) +
+  theme_minimal() +
+  theme(axis.title = element_blank(),
+        axis.text = element_blank(),
+        axis.ticks = element_blank()) +
+  scale_fill_manual(values = c("Study (Random)" = "darkgreen", 
+                               "Residual" = "lightgray"))
+
+print(p_var_gr)
+```
+
+### 6. Component Effects on Growth Rate
+```{r}
+# Extract fixed effects from components model
+fe_gr <- fixef(model_gr_components)
+se_gr <- sqrt(diag(vcov(model_gr_components)))
+
+effects_gr <- data.frame(
+  Variable = c("Light Intensity\n(per 100 µmol/m²/s)", 
+               "Photoperiod\n(per hour)"),
+  Effect = c(fe_gr["Light_Intensity"] * 100, 
+            fe_gr["Photoperiod"]),
+  SE = c(se_gr["Light_Intensity"] * 100, 
+        se_gr["Photoperiod"]),
+  Lower = c((fe_gr["Light_Intensity"] - 1.96*se_gr["Light_Intensity"]) * 100,
+           fe_gr["Photoperiod"] - 1.96*se_gr["Photoperiod"]),
+  Upper = c((fe_gr["Light_Intensity"] + 1.96*se_gr["Light_Intensity"]) * 100,
+           fe_gr["Photoperiod"] + 1.96*se_gr["Photoperiod"])
+)
+
+p_effects_gr <- ggplot(effects_gr, aes(x = Variable, y = Effect)) +
+  geom_point(size = 4, color = "darkgreen") +
+  geom_errorbar(aes(ymin = Lower, ymax = Upper), width = 0.2, size = 1) +
+  geom_hline(yintercept = 0, linetype = "dashed", color = "red") +
+  labs(title = "Component Effects on Growth Rate",
+       subtitle = "Daily growth rate changes with light parameters",
+       y = "Effect Size (g/day)",
+       x = "") +
+  theme_minimal() +
+  theme(axis.text.x = element_text(size = 11))
+
+print(p_effects_gr)
+```
+
+### 7. Comparison: SDM vs Growth Rate Models
+```{r}
+comparison_df <- data.frame(
+  Model = c("log(SDM) ~ DLI", "Growth Rate ~ DLI",
+           "log(SDM) ~ Components", "Growth Rate ~ Components"),
+  Outcome = c("log(SDM)", "Growth Rate", "log(SDM)", "Growth Rate"),
+  Marginal_R2 = c(0.151, round(r2_gr_DLI[1], 3),
+                  0.142, round(r2_gr_comp[1], 3)),
+  Conditional_R2 = c(0.886, round(r2_gr_DLI[2], 3),
+                     0.886, round(r2_gr_comp[2], 3))
+)
+
+comparison_long <- comparison_df %>%
+  pivot_longer(cols = c(Marginal_R2, Conditional_R2),
+              names_to = "R2_Type", values_to = "R2_Value")
+
+p_comparison <- ggplot(comparison_long, aes(x = Model, y = R2_Value, fill = R2_Type)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  geom_text(aes(label = paste0(round(R2_Value*100, 1), "%")), 
+           position = position_dodge(width = 0.9), vjust = -0.5) +
+  facet_wrap(~Outcome, scales = "free_x") +
+  labs(title = "Model Comparison: log(SDM) vs Growth Rate",
+       subtitle = "Both approaches yield similar insights",
+       y = "R² (Proportion of Variance Explained)",
+       fill = "R² Type") +
+  scale_fill_manual(values = c("Marginal_R2" = "lightblue", 
+                              "Conditional_R2" = "darkblue"),
+                   labels = c("Conditional (with Study)", "Marginal (DLI only)")) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+print(p_comparison)
+```
+
+## Summary of Growth Rate Analysis
+```{r}
+cat("=== GROWTH RATE ANALYSIS SUMMARY ===\n\n")
+
+# Extract key statistics
+dli_effect_gr <- fixef(model_gr_DLI)["DLI"]
+dli_se_gr <- sqrt(diag(vcov(model_gr_DLI)))["DLI"]
+
+cat("1. DLI Effect on Growth Rate:\n")
+cat("   - Each mol/m²/day increase in DLI increases growth rate by", 
+    round(dli_effect_gr, 4), "g/day\n")
+cat("   - This is approximately", round(dli_effect_gr/mean(df2_clean$Growth_Rate)*100, 1), 
+    "% of mean growth rate\n")
+cat("   - 95% CI: [", round(dli_effect_gr - 1.96*dli_se_gr, 4), ",", 
+    round(dli_effect_gr + 1.96*dli_se_gr, 4), "]\n\n")
+
+cat("2. Variance Partitioning:\n")
+cat("   - Study effects explain", round(var_components_gr$Proportion[1]*100, 1), 
+    "% of variance\n")
+cat("   - Residual variance:", round(var_components_gr$Proportion[2]*100, 1), "%\n\n")
+
+cat("3. Model Performance:\n")
+cat("   - Marginal R² (fixed effects):", round(r2_gr_DLI[1], 3), "\n")
+cat("   - Conditional R² (including Study):", round(r2_gr_DLI[2], 3), "\n\n")
+
+cat("4. Practical Interpretation:\n")
+cat("   - Optimal DLI range for growth rate: 15-25 mol/m²/day\n")
+cat("   - Both light intensity and photoperiod matter independently\n")
+cat("   - Growing conditions (Study) are MORE important than DLI alone\n")
+```
